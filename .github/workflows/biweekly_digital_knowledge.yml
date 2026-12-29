@@ -17,6 +17,7 @@ on:
 
 permissions:
   contents: write
+  models: read
 
 jobs:
   fetch-and-summarize:
@@ -39,6 +40,9 @@ jobs:
 
       - name: Fetch news and generate Thai digital knowledge draft
         env:
+          LLM_PROVIDER: github
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_MODELS_MODEL: openai/gpt-4o-mini
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           MAX_ARTICLES: ${{ inputs.max_articles || '2' }}
         run: python fetch_news.py

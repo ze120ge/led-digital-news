@@ -2,8 +2,9 @@
 """Fetch latest digital/IT news from trusted RSS feeds and summarize into Thai drafts.
 
 Designed for the "คลังความรู้ทาง DIGITAL" category.
-Reads GEMINI_API_KEY from environment variables and saves formatted Markdown
-articles to drafts/YYYY-MM-DD.md while tracking processed URLs in history.json.
+Supports free GitHub Models (via GITHUB_TOKEN in GitHub Actions) as well as
+Google Gemini API (via GEMINI_API_KEY), and saves formatted Markdown articles
+to drafts/YYYY-MM-DD.md while tracking processed URLs in history.json.
 """
 
 from __future__ import annotations
@@ -44,12 +45,18 @@ HISTORY_FILE = BASE_DIR / "history.json"
 DRAFTS_DIR = BASE_DIR / "drafts"
 BANGKOK_TZ = timezone(timedelta(hours=7))
 
-DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+DEFAULT_LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "auto").strip().lower()
+DEFAULT_GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+DEFAULT_GITHUB_MODEL = os.environ.get("GITHUB_MODELS_MODEL", "openai/gpt-4o-mini")
+GITHUB_MODELS_ENDPOINT = os.environ.get(
+    "GITHUB_MODELS_ENDPOINT",
+    "https://models.github.ai/inference/chat/completions",
+)
 DEFAULT_MAX_ARTICLES = int(os.environ.get("MAX_ARTICLES", "2"))
 HTTP_TIMEOUT = 20
 MAX_FEED_ITEMS_PER_SOURCE = 8
-MAX_CANDIDATES_FOR_SELECTION = 30
-MAX_SOURCE_TEXT_CHARS = 12000
+MAX_CANDIDATES_FOR_SELECTION = 20
+MAX_SOURCE_TEXT_CHARS = 8000
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -450,13 +457,147 @@ def _extract_json_block(text: str) -> Any:
     return json.loads(cleaned)
 
 
+class LLMClient:
+    """Unified text generation client supporting GitHub Models (free) and Gemini API."""
+
+    def __init__(self, provider: str = DEFAULT_LLM_PROVIDER) -> None:
+        self.github_token = os.environ.get("GITHUB_TOKEN", "").strip()
+        self.gemini_api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+        self.github_model = DEFAULT_GITHUB_MODEL
+        self.gemini_model = DEFAULT_GEMINI_MODEL
+        self._gemini_client: Any = None
+
+        if provider == "github":
+            if not self.github_token:
+                raise RuntimeError("LLM_PROVIDER=github requires GITHUB_TOKEN.")
+            self.primary = "github"
+        elif provider == "gemini":
+            if not self.gemini_api_key:
+                raise RuntimeError("LLM_PROVIDER=gemini requires GEMINI_API_KEY.")
+            self.primary = "gemini"
+        else:
+            # auto: prefer GitHub Models when GITHUB_TOKEN is available (free in Actions),
+            # otherwise use Gemini API when GEMINI_API_KEY is available.
+            if self.github_token:
+                self.primary = "github"
+            elif self.gemini_api_key:
+                self.primary = "gemini"
+            else:
+                raise RuntimeError(
+                    "Neither GITHUB_TOKEN nor GEMINI_API_KEY is set in environment variables."
+                )
+
+        logger.info(
+            "Initialized LLMClient (primary=%s, model=%s)",
+            self.primary,
+            self.github_model if self.primary == "github" else self.gemini_model,
+        )
+
+    def _call_github_models(
+        self,
+        prompt: str,
+        system_instruction: str = "",
+        temperature: float = 0.3,
+    ) -> str:
+        messages: list[dict[str, str]] = []
+        if system_instruction:
+            messages.append({"role": "system", "content": system_instruction})
+        messages.append({"role": "user", "content": prompt})
+
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {self.github_token}",
+            "Content-Type": "application/json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        payload = {
+            "model": self.github_model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": 2200,
+        }
+        resp = requests.post(
+            GITHUB_MODELS_ENDPOINT,
+            headers=headers,
+            json=payload,
+            timeout=60,
+        )
+        if not resp.ok:
+            raise RuntimeError(f"GitHub Models HTTP {resp.status_code}: {resp.text[:500]}")
+
+        data = resp.json()
+        choices = data.get("choices") or []
+        if not choices:
+            raise RuntimeError("GitHub Models returned no choices.")
+        content = (choices[0].get("message") or {}).get("content") or ""
+        if not content.strip():
+            raise RuntimeError("GitHub Models returned empty content.")
+        return content.strip()
+
+    def _call_gemini(
+        self,
+        prompt: str,
+        system_instruction: str = "",
+        temperature: float = 0.3,
+    ) -> str:
+        from google import genai
+        from google.genai import types
+
+        if self._gemini_client is None:
+            self._gemini_client = genai.Client(api_key=self.gemini_api_key)
+
+        config = types.GenerateContentConfig(
+            system_instruction=system_instruction or None,
+            temperature=temperature,
+        )
+        response = self._gemini_client.models.generate_content(
+            model=self.gemini_model,
+            contents=prompt,
+            config=config,
+        )
+        text = (response.text or "").strip()
+        if not text:
+            raise RuntimeError("Gemini returned an empty response.")
+        return text
+
+    def generate(
+        self,
+        prompt: str,
+        system_instruction: str = "",
+        temperature: float = 0.3,
+    ) -> str:
+        last_error: Exception | None = None
+        for attempt in range(1, 4):
+            try:
+                if self.primary == "github":
+                    return self._call_github_models(prompt, system_instruction, temperature)
+                return self._call_gemini(prompt, system_instruction, temperature)
+            except Exception as exc:
+                last_error = exc
+                wait_seconds = attempt * 5
+                logger.warning(
+                    "LLM (%s) attempt %d/3 failed (%s). Retrying in %ds...",
+                    self.primary,
+                    attempt,
+                    exc,
+                    wait_seconds,
+                )
+                time.sleep(wait_seconds)
+
+        # Optional automatic fallback if both credentials are available
+        if self.primary == "gemini" and self.github_token:
+            logger.warning("Falling back to GitHub Models after Gemini failure.")
+            return self._call_github_models(prompt, system_instruction, temperature)
+
+        raise RuntimeError(f"Failed to generate content after 3 attempts: {last_error}")
+
+
 def select_best_articles(
-    client: Any,
-    model: str,
+    llm: LLMClient,
     candidates: list[NewsCandidate],
     max_articles: int,
 ) -> list[NewsCandidate]:
-    """Use Gemini to pick the 1-2 most practical articles for general office staff."""
+    """Use LLM to pick the 1-2 most practical articles for general office staff."""
     shortlist = candidates[:MAX_CANDIDATES_FOR_SELECTION]
     if len(shortlist) <= max_articles:
         return shortlist
@@ -467,7 +608,7 @@ def select_best_articles(
             "source": item.source,
             "published": item.published,
             "title": item.title,
-            "summary": item.summary[:350],
+            "summary": item.summary[:220],
         }
         for idx, item in enumerate(shortlist)
     ]
@@ -490,11 +631,7 @@ def select_best_articles(
 """
 
     try:
-        response = client.models.generate_content(
-            model=model,
-            contents=prompt,
-        )
-        raw_text = (response.text or "").strip()
+        raw_text = llm.generate(prompt=prompt, temperature=0.2)
         data = _extract_json_block(raw_text)
         indices = data.get("selected_indices", [])
         selected: list[NewsCandidate] = []
@@ -506,21 +643,20 @@ def select_best_articles(
             if len(selected) >= max_articles:
                 break
         if selected:
-            logger.info("Gemini selected %d article(s): %s", len(selected), data.get("reason", ""))
+            logger.info("LLM selected %d article(s): %s", len(selected), data.get("reason", ""))
             return selected
     except Exception as exc:
-        logger.warning("Gemini article selection failed (%s); falling back to top-scored candidates.", exc)
+        logger.warning("LLM article selection failed (%s); falling back to top-scored candidates.", exc)
 
     return shortlist[:max_articles]
 
 
 def summarize_article_thai(
-    client: Any,
-    model: str,
+    llm: LLMClient,
     candidate: NewsCandidate,
     article_text: str,
 ) -> str:
-    """Use Gemini API to draft a 400-500 word formal Thai article grounded strictly in source text."""
+    """Draft a 400-500 word formal Thai article grounded strictly in source text."""
     system_instruction = (
         "คุณคือนักเขียนบทความวิชาการด้านดิจิทัลประจำหมวด 'คลังความรู้ทาง DIGITAL' "
         "เขียนภาษาไทยทางการที่สุภาพ ชัดเจน อ่านง่าย เหมาะสำหรับบุคลากรทั่วไปในองค์กร "
@@ -564,35 +700,11 @@ def summarize_article_thai(
 \"\"\"
 """
 
-    last_error: Exception | None = None
-    for attempt in range(1, 4):
-        try:
-            from google.genai import types
-
-            response = client.models.generate_content(
-                model=model,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_instruction,
-                    temperature=0.3,
-                ),
-            )
-            text = (response.text or "").strip()
-            if text:
-                return text
-            raise RuntimeError("Gemini returned an empty response.")
-        except Exception as exc:
-            last_error = exc
-            wait_seconds = attempt * 5
-            logger.warning(
-                "Gemini generation attempt %d/3 failed (%s). Retrying in %ds...",
-                attempt,
-                exc,
-                wait_seconds,
-            )
-            time.sleep(wait_seconds)
-
-    raise RuntimeError(f"Failed to generate article via Gemini after 3 attempts: {last_error}")
+    return llm.generate(
+        prompt=prompt,
+        system_instruction=system_instruction,
+        temperature=0.3,
+    )
 
 
 def resolve_draft_path(now_bkk: datetime) -> Path:
@@ -672,15 +784,13 @@ def main() -> int:
             )
         return 0
 
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        logger.error("Environment variable GEMINI_API_KEY is not set.")
+    try:
+        llm = LLMClient(DEFAULT_LLM_PROVIDER)
+    except RuntimeError as exc:
+        logger.error("%s", exc)
         return 1
 
-    from google import genai
-
-    client = genai.Client(api_key=api_key)
-    selected = select_best_articles(client, DEFAULT_MODEL, candidates, max_articles)
+    selected = select_best_articles(llm, candidates, max_articles)
     if not selected:
         logger.info("No suitable articles selected. Exiting without changes.")
         return 0
@@ -701,7 +811,10 @@ def main() -> int:
             logger.warning("Skipping '%s' because no source text was available.", candidate.title)
             continue
 
-        markdown_section = summarize_article_thai(client, DEFAULT_MODEL, candidate, article_text)
+        if idx > 1:
+            time.sleep(2)
+
+        markdown_section = summarize_article_thai(llm, candidate, article_text)
         article_sections.append(markdown_section)
         processed_urls.append(candidate.url)
 
