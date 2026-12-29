@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Generate crisp 1200x630 Thai Infographic/Banner PNG cover images for articles.
+"""Generate magazine-grade 1200x630 Thai cover Banner PNGs for each article.
 
-Uses headless Chromium/Chrome/Edge so Thai shaping, tone marks, vowels, and
-ICU word-boundary line wrapping render cleanly without Pillow/libraqm glitches.
+Combines curated studio 3D editorial cover artworks (assets/covers/*.jpg) with
+crisp Prompt + Noto Sans Thai typography rendered via headless Chromium/Chrome/Edge.
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import html
 import logging
 import os
@@ -18,69 +20,60 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+BASE_DIR = Path(__file__).resolve().parent
+COVERS_DIR = BASE_DIR / "assets" / "covers"
+
 BANNER_WIDTH = 1200
 BANNER_HEIGHT = 630
 
-# Topic themes: (category_label_th, gradient_bg, accent_hex, badge_bg, svg_icon)
-THEMES: dict[str, dict[str, str]] = {
+THEMES: dict[str, dict[str, Any]] = {
     "security": {
         "label": "แจ้งเตือนภัยไซเบอร์",
-        "bg": "linear-gradient(135deg, #0b1120 0%, #1e1b4b 52%, #450a0a 100%)",
-        "glow1": "rgba(239, 68, 68, 0.28)",
-        "glow2": "rgba(99, 102, 241, 0.25)",
+        "eyebrow": "CYBERSECURITY ALERT",
+        "fallback_bg": "linear-gradient(135deg, #070b18 0%, #1d1538 55%, #450a18 100%)",
+        "scrim": (
+            "linear-gradient(96deg, rgba(6, 9, 20, 0.94) 0%, "
+            "rgba(9, 13, 28, 0.85) 45%, rgba(12, 16, 34, 0.42) 66%, "
+            "rgba(12, 16, 34, 0.08) 100%)"
+        ),
         "accent": "#fb7185",
         "accent_strong": "#f43f5e",
-        "badge_bg": "rgba(244, 63, 94, 0.2)",
-        "badge_border": "rgba(251, 113, 133, 0.55)",
-        "icon": """
-          <svg viewBox="0 0 220 220" fill="none" xmlns="http://www.w3.org/2000/svg" width="220" height="220">
-            <circle cx="110" cy="110" r="98" stroke="rgba(251,113,133,0.22)" stroke-width="2" stroke-dasharray="8 8"/>
-            <circle cx="110" cy="110" r="76" fill="rgba(244,63,94,0.12)" stroke="rgba(251,113,133,0.4)" stroke-width="2"/>
-            <path d="M110 42L162 64V109C162 145 139.5 174 110 184C80.5 174 58 145 58 109V64L110 42Z" fill="rgba(244,63,94,0.22)" stroke="#fb7185" stroke-width="5" stroke-linejoin="round"/>
-            <path d="M110 82V118" stroke="#fff1f2" stroke-width="8" stroke-linecap="round"/>
-            <circle cx="110" cy="140" r="5.5" fill="#fff1f2"/>
-          </svg>
-        """,
+        "accent_glow": "rgba(244, 63, 94, 0.45)",
+        "badge_bg": "rgba(244, 63, 94, 0.22)",
+        "badge_border": "rgba(251, 113, 133, 0.65)",
+        "covers": ("security-1.jpg", "security-2.jpg"),
     },
     "ai": {
         "label": "AI & นวัตกรรมดิจิทัล",
-        "bg": "linear-gradient(135deg, #090d1f 0%, #1e1b4b 48%, #0c4a6e 100%)",
-        "glow1": "rgba(56, 189, 248, 0.30)",
-        "glow2": "rgba(168, 85, 247, 0.28)",
+        "eyebrow": "AI & SMART WORK",
+        "fallback_bg": "linear-gradient(135deg, #060b1d 0%, #17194a 52%, #0a3c63 100%)",
+        "scrim": (
+            "linear-gradient(96deg, rgba(5, 9, 24, 0.94) 0%, "
+            "rgba(8, 13, 34, 0.84) 45%, rgba(10, 18, 44, 0.40) 66%, "
+            "rgba(10, 18, 44, 0.06) 100%)"
+        ),
         "accent": "#38bdf8",
         "accent_strong": "#0ea5e9",
-        "badge_bg": "rgba(56, 189, 248, 0.18)",
-        "badge_border": "rgba(56, 189, 248, 0.55)",
-        "icon": """
-          <svg viewBox="0 0 220 220" fill="none" xmlns="http://www.w3.org/2000/svg" width="220" height="220">
-            <circle cx="110" cy="110" r="98" stroke="rgba(56,189,248,0.22)" stroke-width="2" stroke-dasharray="6 8"/>
-            <circle cx="110" cy="110" r="76" fill="rgba(56,189,248,0.10)" stroke="rgba(125,211,252,0.38)" stroke-width="2"/>
-            <path d="M110 46L122 92L168 104L122 116L110 162L98 116L52 104L98 92L110 46Z" fill="rgba(56,189,248,0.25)" stroke="#7dd3fc" stroke-width="4.5" stroke-linejoin="round"/>
-            <path d="M156 54L161 70L177 75L161 80L156 96L151 80L135 75L151 70L156 54Z" fill="#c084fc"/>
-            <circle cx="66" cy="150" r="7" fill="#38bdf8"/>
-          </svg>
-        """,
+        "accent_glow": "rgba(56, 189, 248, 0.45)",
+        "badge_bg": "rgba(14, 165, 233, 0.22)",
+        "badge_border": "rgba(125, 211, 252, 0.65)",
+        "covers": ("ai-1.jpg", "ai-2.jpg"),
     },
     "productivity": {
         "label": "ทริกและเครื่องมือดิจิทัล",
-        "bg": "linear-gradient(135deg, #07192f 0%, #0f3460 52%, #115e59 100%)",
-        "glow1": "rgba(45, 212, 191, 0.28)",
-        "glow2": "rgba(59, 130, 246, 0.26)",
+        "eyebrow": "DIGITAL PRODUCTIVITY",
+        "fallback_bg": "linear-gradient(135deg, #051324 0%, #0d2f54 52%, #0f4c4c 100%)",
+        "scrim": (
+            "linear-gradient(96deg, rgba(4, 13, 26, 0.94) 0%, "
+            "rgba(6, 20, 38, 0.84) 45%, rgba(8, 26, 46, 0.40) 66%, "
+            "rgba(8, 26, 46, 0.06) 100%)"
+        ),
         "accent": "#2dd4bf",
         "accent_strong": "#14b8a6",
-        "badge_bg": "rgba(45, 212, 191, 0.18)",
-        "badge_border": "rgba(45, 212, 191, 0.55)",
-        "icon": """
-          <svg viewBox="0 0 220 220" fill="none" xmlns="http://www.w3.org/2000/svg" width="220" height="220">
-            <circle cx="110" cy="110" r="98" stroke="rgba(45,212,191,0.22)" stroke-width="2" stroke-dasharray="8 6"/>
-            <rect x="48" y="58" width="124" height="104" rx="16" fill="rgba(45,212,191,0.14)" stroke="#5eead4" stroke-width="4.5"/>
-            <line x1="48" y1="86" x2="172" y2="86" stroke="#5eead4" stroke-width="3.5"/>
-            <circle cx="67" cy="72" r="4.5" fill="#5eead4"/>
-            <circle cx="83" cy="72" r="4.5" fill="#99f6e4"/>
-            <circle cx="99" cy="72" r="4.5" fill="#ccfbf1"/>
-            <path d="M84 123L102 140L138 106" stroke="#f0fdfa" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        """,
+        "accent_glow": "rgba(45, 212, 191, 0.45)",
+        "badge_bg": "rgba(20, 184, 166, 0.22)",
+        "badge_border": "rgba(94, 234, 212, 0.65)",
+        "covers": ("productivity-1.jpg", "productivity-2.jpg"),
     },
 }
 
@@ -107,6 +100,26 @@ def detect_theme_key(article: Any) -> str:
     if any(t in text for t in ai_terms):
         return "ai"
     return "productivity"
+
+
+def pick_cover_data_uri(theme_key: str, article_id: str) -> str:
+    """Pick a deterministic 3D studio cover image for the article and encode as data URI."""
+    covers = THEMES[theme_key]["covers"]
+    digest = int(hashlib.sha256(article_id.encode("utf-8")).hexdigest(), 16)
+    chosen_name = covers[digest % len(covers)]
+    cover_path = COVERS_DIR / chosen_name
+    if not cover_path.exists():
+        for alt in covers:
+            alt_path = COVERS_DIR / alt
+            if alt_path.exists():
+                cover_path = alt_path
+                break
+        else:
+            return ""
+
+    mime = "image/png" if cover_path.suffix.lower() == ".png" else "image/jpeg"
+    b64 = base64.b64encode(cover_path.read_bytes()).decode("ascii")
+    return f"data:{mime};base64,{b64}"
 
 
 def find_browser_binary() -> str | None:
@@ -137,16 +150,18 @@ def find_browser_binary() -> str | None:
 
 
 def build_banner_html(article: Any, thai_date: str) -> str:
-    """Build a self-contained 1200x630 HTML document for the article cover banner."""
-    theme = THEMES[detect_theme_key(article)]
+    """Build a self-contained 1200x630 editorial magazine cover HTML document."""
+    theme_key = detect_theme_key(article)
+    theme = THEMES[theme_key]
+    cover_uri = pick_cover_data_uri(theme_key, article.article_id)
+
     headline = (article.cover_text or article.title).strip()
-    # Adjust font size slightly based on headline length so it always fits cleanly
     hl_len = len(headline)
-    if hl_len <= 48:
+    if hl_len <= 44:
         hl_size = "52px"
-    elif hl_len <= 78:
+    elif hl_len <= 72:
         hl_size = "44px"
-    elif hl_len <= 110:
+    elif hl_len <= 105:
         hl_size = "37px"
     else:
         hl_size = "33px"
@@ -156,13 +171,17 @@ def build_banner_html(article: Any, thai_date: str) -> str:
         f'<span class="chip">#{html.escape(k)}</span>' for k in article.keywords[:3]
     )
 
+    bg_img_html = (
+        f'<img class="bg-art" src="{cover_uri}" alt="">' if cover_uri else ""
+    )
+
     return f"""<!DOCTYPE html>
 <html lang="th">
 <head>
   <meta charset="utf-8">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&family=Prompt:wght@600;700;800&display=swap" rel="stylesheet">
   <style>
     * {{ box-sizing: border-box; margin: 0; padding: 0; }}
     html, body {{
@@ -175,181 +194,241 @@ def build_banner_html(article: Any, thai_date: str) -> str:
       position: relative;
       width: 100%;
       height: 100%;
-      background: {theme["bg"]};
-      color: #f8fafc;
-      padding: 52px 64px 48px;
+      background: {theme["fallback_bg"]};
+      color: #ffffff;
+      padding: 48px 58px 42px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
       overflow: hidden;
     }}
-    .grid-bg {{
+    .bg-art {{
       position: absolute;
       inset: 0;
-      background-image:
-        linear-gradient(rgba(255,255,255,0.04) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(255,255,255,0.04) 1px, transparent 1px);
-      background-size: 48px 48px;
-      mask-image: radial-gradient(circle at 75% 45%, black 15%, transparent 78%);
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center right;
+      z-index: 0;
     }}
-    .glow-1 {{
+    .scrim {{
       position: absolute;
-      width: 520px;
-      height: 520px;
-      border-radius: 50%;
-      background: radial-gradient(circle, {theme["glow1"]} 0%, transparent 70%);
-      top: -140px;
-      right: -80px;
+      inset: 0;
+      background: {theme["scrim"]};
+      z-index: 1;
     }}
-    .glow-2 {{
+    .vignette {{
       position: absolute;
-      width: 440px;
-      height: 440px;
-      border-radius: 50%;
-      background: radial-gradient(circle, {theme["glow2"]} 0%, transparent 70%);
-      bottom: -180px;
-      left: -80px;
+      inset: 0;
+      background:
+        linear-gradient(180deg, rgba(4, 7, 16, 0.35) 0%, transparent 26%, transparent 72%, rgba(4, 7, 16, 0.72) 100%);
+      z-index: 1;
+    }}
+    .frame-border {{
+      position: absolute;
+      inset: 14px;
+      border-radius: 18px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      pointer-events: none;
+      z-index: 3;
     }}
     .top-bar {{
       position: relative;
-      z-index: 2;
+      z-index: 4;
       display: flex;
       align-items: center;
       justify-content: space-between;
     }}
-    .brand-pill {{
+    .masthead {{
       display: inline-flex;
       align-items: center;
-      gap: 12px;
-      font-size: 22px;
+      gap: 14px;
+    }}
+    .masthead-mark {{
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, {theme["accent_strong"]}, {theme["accent"]});
+      box-shadow: 0 0 24px {theme["accent_glow"]};
+      display: grid;
+      place-items: center;
+      font-family: "Prompt", sans-serif;
+      font-size: 16px;
+      font-weight: 800;
+      color: #060b18;
+      letter-spacing: -0.02em;
+    }}
+    .masthead-text {{
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }}
+    .masthead-title {{
+      font-family: "Prompt", "Noto Sans Thai", sans-serif;
+      font-size: 20px;
       font-weight: 700;
       letter-spacing: 0.01em;
       color: #f8fafc;
+      line-height: 1.2;
     }}
-    .brand-dot {{
-      width: 14px;
-      height: 14px;
-      border-radius: 4px;
-      background: {theme["accent"]};
-      box-shadow: 0 0 18px {theme["accent"]};
+    .masthead-sub {{
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.18em;
+      color: {theme["accent"]};
     }}
     .cat-pill {{
       display: inline-flex;
       align-items: center;
-      padding: 9px 22px;
+      gap: 9px;
+      padding: 9px 20px;
       border-radius: 999px;
       background: {theme["badge_bg"]};
       border: 1.5px solid {theme["badge_border"]};
+      backdrop-filter: blur(12px);
       color: #ffffff;
-      font-size: 20px;
-      font-weight: 700;
+      font-family: "Prompt", "Noto Sans Thai", sans-serif;
+      font-size: 17px;
+      font-weight: 600;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
     }}
-    .main {{
+    .cat-dot {{
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: {theme["accent"]};
+      box-shadow: 0 0 12px {theme["accent"]};
+    }}
+    .content-zone {{
       position: relative;
-      z-index: 2;
-      display: grid;
-      grid-template-columns: 1fr 240px;
-      gap: 44px;
-      align-items: center;
-      margin: 10px 0;
-    }}
-    .headline-wrap {{
+      z-index: 4;
+      max-width: 710px;
       display: flex;
       flex-direction: column;
-      gap: 20px;
+      gap: 18px;
+      margin: 6px 0;
+    }}
+    .accent-bar {{
+      display: flex;
+      align-items: center;
+      gap: 12px;
     }}
     .accent-line {{
-      width: 84px;
-      height: 6px;
+      width: 56px;
+      height: 5px;
       border-radius: 999px;
-      background: linear-gradient(90deg, {theme["accent"]}, rgba(255,255,255,0.2));
+      background: linear-gradient(90deg, {theme["accent_strong"]}, {theme["accent"]});
+      box-shadow: 0 0 16px {theme["accent_glow"]};
+    }}
+    .eyebrow {{
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      color: rgba(226, 232, 240, 0.85);
     }}
     .headline {{
+      font-family: "Prompt", "Noto Sans Thai", sans-serif;
       font-size: {hl_size};
-      font-weight: 800;
-      line-height: 1.34;
+      font-weight: 700;
+      line-height: 1.32;
       color: #ffffff;
-      text-shadow: 0 4px 24px rgba(0,0,0,0.35);
+      text-shadow: 0 4px 28px rgba(0, 0, 0, 0.55);
       word-break: normal;
       overflow-wrap: break-word;
       text-wrap: balance;
     }}
-    .icon-box {{
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      filter: drop-shadow(0 16px 32px rgba(0,0,0,0.35));
-    }}
     .footer {{
       position: relative;
-      z-index: 2;
+      z-index: 4;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      border-top: 1px solid rgba(255,255,255,0.14);
-      padding-top: 20px;
-      gap: 20px;
+      gap: 18px;
+      padding: 14px 20px;
+      border-radius: 14px;
+      background: rgba(8, 13, 28, 0.56);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      backdrop-filter: blur(12px);
     }}
     .chips {{
       display: flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       gap: 10px;
+      overflow: hidden;
     }}
     .chip {{
-      font-size: 16px;
+      font-size: 15px;
       font-weight: 600;
-      color: rgba(241,245,249,0.9);
-      background: rgba(255,255,255,0.08);
-      border: 1px solid rgba(255,255,255,0.15);
-      padding: 6px 14px;
+      color: rgba(241, 245, 249, 0.94);
+      background: rgba(255, 255, 255, 0.10);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      padding: 5px 13px;
       border-radius: 999px;
-    }}
-    .meta {{
-      font-size: 18px;
-      font-weight: 600;
-      color: rgba(226,232,240,0.86);
       white-space: nowrap;
     }}
-    .bottom-stripe {{
+    .meta {{
+      font-size: 16px;
+      font-weight: 600;
+      color: rgba(226, 232, 240, 0.92);
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }}
+    .meta-sep {{
+      color: {theme["accent"]};
+    }}
+    .bottom-glow {{
       position: absolute;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      height: 8px;
-      background: linear-gradient(90deg, {theme["accent_strong"]}, {theme["accent"]}, rgba(255,255,255,0.15));
+      left: 14px;
+      right: 14px;
+      bottom: 14px;
+      height: 5px;
+      border-radius: 0 0 18px 18px;
+      background: linear-gradient(90deg, {theme["accent_strong"]}, {theme["accent"]}, transparent 80%);
+      z-index: 5;
     }}
   </style>
 </head>
 <body>
   <div class="canvas">
-    <div class="grid-bg"></div>
-    <div class="glow-1"></div>
-    <div class="glow-2"></div>
+    {bg_img_html}
+    <div class="scrim"></div>
+    <div class="vignette"></div>
+    <div class="frame-border"></div>
 
     <div class="top-bar">
-      <div class="brand-pill">
-        <span class="brand-dot"></span>
-        <span>คลังความรู้ทาง DIGITAL</span>
+      <div class="masthead">
+        <div class="masthead-mark">DK</div>
+        <div class="masthead-text">
+          <div class="masthead-title">คลังความรู้ทาง DIGITAL</div>
+          <div class="masthead-sub">DIGITAL KNOWLEDGE DIGEST</div>
+        </div>
       </div>
-      <div class="cat-pill">{html.escape(theme["label"])}</div>
+      <div class="cat-pill">
+        <span class="cat-dot"></span>
+        <span>{html.escape(theme["label"])}</span>
+      </div>
     </div>
 
-    <div class="main">
-      <div class="headline-wrap">
+    <div class="content-zone">
+      <div class="accent-bar">
         <div class="accent-line"></div>
-        <h1 class="headline">{html.escape(headline)}</h1>
+        <div class="eyebrow">{html.escape(theme["eyebrow"])}</div>
       </div>
-      <div class="icon-box">
-        {theme["icon"]}
-      </div>
+      <h1 class="headline">{html.escape(headline)}</h1>
     </div>
 
     <div class="footer">
       <div class="chips">{kw_chips}</div>
-      <div class="meta">{html.escape(thai_date)} · {html.escape(sub_source)}</div>
+      <div class="meta">
+        <span>{html.escape(thai_date)}</span>
+        <span class="meta-sep">•</span>
+        <span>{html.escape(sub_source)}</span>
+      </div>
     </div>
 
-    <div class="bottom-stripe"></div>
+    <div class="bottom-glow"></div>
   </div>
 </body>
 </html>
