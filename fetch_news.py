@@ -48,14 +48,13 @@ BANGKOK_TZ = timezone(timedelta(hours=7))
 DEFAULT_LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "auto").strip().lower()
 DEFAULT_GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
 DEFAULT_OPENROUTER_MODEL = os.environ.get(
-    "OPENROUTER_MODEL", "z-ai/glm-5.3:free"
+    "OPENROUTER_MODEL", "google/gemma-4-31b-it:free"
 )
 OPENROUTER_FALLBACK_MODELS: tuple[str, ...] = (
-    "z-ai/glm-5.3:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
     "google/gemma-4-31b-it:free",
     "google/gemma-4-26b-a4b-it:free",
+    "z-ai/glm-5.3:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
     "openrouter/free",
 )
 OPENROUTER_ENDPOINT = os.environ.get(
@@ -525,15 +524,24 @@ class LLMClient:
             "model": model_override or self.openrouter_model,
             "messages": messages,
             "temperature": temperature,
-            "max_tokens": 4096,
-            "reasoning": {"enabled": False},
+            "max_tokens": 6000,
+            "reasoning": {"effort": "low"},
         }
         resp = requests.post(
             OPENROUTER_ENDPOINT,
             headers=headers,
             json=payload,
-            timeout=90,
+            timeout=120,
         )
+        # If a provider rejects the reasoning parameter, retry once without it
+        if resp.status_code == 400 and "reasoning" in resp.text.lower():
+            payload.pop("reasoning", None)
+            resp = requests.post(
+                OPENROUTER_ENDPOINT,
+                headers=headers,
+                json=payload,
+                timeout=120,
+            )
         if not resp.ok:
             raise RuntimeError(f"OpenRouter HTTP {resp.status_code}: {resp.text[:500]}")
 
@@ -698,26 +706,27 @@ def summarize_article_thai(
 ) -> str:
     """Draft a 400-500 word formal Thai article grounded strictly in source text."""
     system_instruction = (
-        "คุณคือนักเขียนบทความวิชาการด้านดิจิทัลประจำหมวด 'คลังความรู้ทาง DIGITAL' "
-        "เขียนภาษาไทยทางการที่สุภาพ ชัดเจน อ่านง่าย เหมาะสำหรับบุคลากรทั่วไปในองค์กร "
-        "กฎเหล็ก: ห้ามแต่งเติมข้อมูล ตัวเลข สถิติ ชื่อฟีเจอร์ ขั้นตอน หรือคำแนะนำที่ไม่มีอยู่ในข้อมูลต้นฉบับอย่างเด็ดขาด "
-        "หากข้อมูลต้นฉบับไม่ได้ระบุรายละเอียดใด ให้ละเว้นหรือไม่ต้องคาดเดา"
+        "คุณคือบรรณาธิการและนักเขียนบทความด้านเทคโนโลยีดิจิทัลชาวไทยมืออาชีพ "
+        "ประจำหมวด 'คลังความรู้ทาง DIGITAL' สำหรับเผยแพร่ให้ความรู้แก่บุคลากรทั่วไปในหน่วยงานภาครัฐและองค์กร "
+        "คุณเขียนภาษาไทยทางการที่สละสลวย เป็นธรรมชาติ อ่านลื่นไหลเหมือนบทความข่าวไอทีคุณภาพสูงในไทย "
+        "ไม่แปลตรงตัวคำต่อคำจากภาษาอังกฤษ สะกดคำไทยถูกต้องแม่นยำตามพจนานุกรมราชบัณฑิตยสถาน "
+        "และยึดหลักความถูกต้องอย่างเคร่งครัด: ห้ามแต่งเติมข้อมูล ตัวเลข สถิติ ชื่อฟีเจอร์ ขั้นตอน หรือคำแนะนำที่ไม่มีในข้อมูลต้นฉบับ"
     )
 
     prompt = f"""จงเรียบเรียงบทความภาษาไทยจากข้อมูลข่าวต้นฉบับด้านล่าง โดยปฏิบัติตามข้อกำหนดทุกข้ออย่างเคร่งครัด:
 
-ข้อกำหนดด้านเนื้อหา:
-1. ใช้ภาษาไทยทางการที่อ่านง่าย กระชับ เป็นมิตรกับผู้อ่านทั่วไป (อธิบายคำศัพท์เทคนิคสั้นๆ เฉพาะที่มีความหมายชัดเจนจากต้นฉบับ)
-2. คงชื่อผลิตภัณฑ์ แบรนด์ และคำศัพท์เฉพาะด้านไอทีเป็นภาษาอังกฤษตามต้นฉบับ เช่น Gemini, Windows 11, Google Workspace, Google Chat, Chrome, Edge, LINE, Zero-day, Phishing, Malware ห้ามทับศัพท์ภาษาไทยแปลกๆ (เช่น ห้ามแปล Gemini เป็น "จีมิเนียม" และใช้คำว่า "ช่องโหว่ Zero-day" แทนการแปลตรงตัว)
-3. ความยาวของส่วน "เนื้อหาบทความ" ให้อยู่ในช่วง 400–500 คำ (ภาษาไทย)
-4. ห้ามแต่งข้อมูลเพิ่มจากต้นฉบับโดยเด็ดขาด อ้างอิงเฉพาะข้อเท็จจริงที่มีในข้อมูลต้นฉบับด้านล่างเท่านั้น
-5. จัดโครงสร้างด้วย Markdown ตามรูปแบบด้านล่างนี้เป๊ะๆ (ไม่ต้องใส่คำเกริ่นหรือข้อความนอกเหนือจากเทมเพลต):
+ข้อกำหนดด้านภาษาและคุณภาพงานเขียน:
+1. เขียนด้วยภาษาไทยทางการที่อ่านง่าย สละสลวย เป็นธรรมชาติ (เรียบเรียงใหม่ด้วยสำนวนภาษาไทยที่ถูกต้อง ห้ามแปลตรงตัวแบบคำต่อคำจากภาษาอังกฤษ เช่น ห้ามแปล "without thinking twice" เป็น "ไม่คิดสองครั้ง" และห้ามแปล "zero-day vulnerability" เป็น "ช่องโหว่ข้ามวันศูนย์")
+2. ตรวจสอบการสะกดคำภาษาไทยทุกคำให้ถูกต้องแม่นยำ ไม่มีคำซ้ำหรือคำแปลกประหลาด (ใช้คำมาตรฐาน เช่น "ช่องโหว่", "อัปเดตความปลอดภัย", "ภัยคุกคามไซเบอร์", "ผู้ดูแลระบบ", "บุคลากร")
+3. คงชื่อผลิตภัณฑ์ แบรนด์ องค์กร และคำศัพท์เทคนิคสากลเป็นภาษาอังกฤษตามต้นฉบับ ห้ามทับศัพท์ไทยแปลกๆ เช่น Gemini, ChatGPT, Copilot, Windows 11, Google Workspace, Google Chat, Google Docs, Chrome, Edge, LINE, Microsoft 365, Phishing, Malware, Ransomware, Zero-day, Passkey, 2FA, AI Agents
+4. ความยาวของส่วน "เนื้อหาบทความ" ให้อยู่ในช่วง 400–500 คำ (ภาษาไทย)
+5. ห้ามแต่งข้อมูลเพิ่มจากต้นฉบับโดยเด็ดขาด อ้างอิงเฉพาะข้อเท็จจริงที่มีในข้อมูลต้นฉบับด้านล่างเท่านั้น หากต้นฉบับไม่ระบุรายละเอียดใด ให้ละเว้น
+6. จัดโครงสร้างด้วย Markdown ตามรูปแบบด้านล่างนี้เป๊ะๆ (ไม่ต้องใส่คำเกริ่นหรือข้อความนอกเหนือจากเทมเพลต):
 
-## หัวข้อบทความ (Title)
-<หัวข้อบทความภาษาไทยที่น่าสนใจ ชัดเจน และตรงข้อเท็จจริง>
+## <หัวข้อบทความภาษาไทยที่สละสลวย ชัดเจน และตรงข้อเท็จจริง>
 
 ### คำอธิบายย่อ (Excerpt)
-<สรุปใจความสำคัญ 2-3 ประโยค เพื่อใช้โปรยนำบทความ>
+<สรุปใจความสำคัญ 2-3 ประโยค ด้วยภาษาไทยที่กระชับและน่าอ่าน>
 
 ### ข้อมูลสำหรับจัดทำภาพหน้าปก (Infographic / Banner)
 - **ข้อความสั้นบนภาพหน้าปก:** <ข้อความสั้นกระชับ 1-2 บรรทัด อ่านแล้วเข้าใจประเด็นทันที>
@@ -744,7 +753,7 @@ def summarize_article_thai(
     return llm.generate(
         prompt=prompt,
         system_instruction=system_instruction,
-        temperature=0.3,
+        temperature=0.25,
     )
 
 
