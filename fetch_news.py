@@ -758,19 +758,10 @@ def summarize_article_thai(
 
 
 def resolve_draft_path(now_bkk: datetime) -> Path:
-    """Return drafts/YYYY-MM-DD.md (or drafts/YYYY-MM-DD-2.md if already present)."""
+    """Return drafts/YYYY-MM-DD.md (strictly one file of up to 2 articles per day)."""
     DRAFTS_DIR.mkdir(parents=True, exist_ok=True)
     date_str = now_bkk.strftime("%Y-%m-%d")
-    base_path = DRAFTS_DIR / f"{date_str}.md"
-    if not base_path.exists():
-        return base_path
-
-    counter = 2
-    while True:
-        candidate_path = DRAFTS_DIR / f"{date_str}-{counter}.md"
-        if not candidate_path.exists():
-            return candidate_path
-        counter += 1
+    return DRAFTS_DIR / f"{date_str}.md"
 
 
 def build_draft_document(now_bkk: datetime, article_sections: list[str]) -> str:
