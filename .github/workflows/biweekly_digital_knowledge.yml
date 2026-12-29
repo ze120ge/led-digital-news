@@ -45,8 +45,8 @@ jobs:
           MAX_ARTICLES: ${{ inputs.max_articles || '2' }}
         run: python fetch_news.py
 
-      - name: Build static web portal
-        run: python build_site.py
+      - name: Build static web portal and banner PNGs
+        run: python build_site.py --rebuild-banners
 
       - name: Commit and push generated draft, site, and history
         run: |

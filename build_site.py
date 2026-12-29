@@ -7,6 +7,7 @@ search, filter by date, and copy articles or infographic cover text with one cli
 
 from __future__ import annotations
 
+import argparse
 import html
 import json
 import re
@@ -15,12 +16,15 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from generate_banners import find_browser_binary, render_banner_png
+
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 BASE_DIR = Path(__file__).resolve().parent
 DRAFTS_DIR = BASE_DIR / "drafts"
 SITE_DIR = BASE_DIR / "site"
+BANNERS_DIR = SITE_DIR / "banners"
 BANGKOK_TZ = timezone(timedelta(hours=7))
 
 
@@ -39,6 +43,7 @@ class Article:
     source_name: str = ""
     source_url: str = ""
     raw_markdown: str = ""
+    banner_rel_path: str = ""
 
 
 def format_inline_markdown(text: str) -> str:
@@ -326,17 +331,34 @@ def render_article_card(article: Article, is_open: bool) -> str:
         f'<span class="kw-chip">{html.escape(kw)}</span>' for kw in article.keywords
     )
 
+    banner_preview = ""
+    download_banner_btn = ""
+    if article.banner_rel_path:
+        safe_banner = html.escape(article.banner_rel_path, quote=True)
+        dl_name = html.escape(f"banner-{article.article_id}.png", quote=True)
+        loading_attr = "eager" if is_open else "lazy"
+        banner_preview = f"""
+        <figure class="banner-preview">
+          <img src="{safe_banner}" alt="ภาพหน้าปก: {safe_title}" width="1200" height="630" loading="{loading_attr}">
+        </figure>"""
+        download_banner_btn = (
+            f'<a class="btn-chip btn-chip--download" href="{safe_banner}" download="{dl_name}">'
+            f'ดาวน์โหลดรูปปก (.png)</a>'
+        )
+
     cover_block = ""
-    if article.cover_text or article.keywords:
+    if article.cover_text or article.keywords or article.banner_rel_path:
         cover_block = f"""
         <section class="banner-box" aria-label="ข้อมูลสำหรับจัดทำภาพหน้าปก">
           <div class="banner-box__head">
-            <span class="banner-box__label">ข้อมูลสำหรับจัดทำภาพหน้าปก (Infographic / Banner)</span>
+            <span class="banner-box__label">ภาพหน้าปกและข้อมูลจัดทำ Infographic / Banner</span>
             <div class="banner-box__actions">
+              {download_banner_btn}
               {f'<button type="button" class="btn-chip" data-copy-text="{html.escape(article.cover_text, quote=True)}">คัดลอกข้อความหน้าปก</button>' if article.cover_text else ''}
               {f'<button type="button" class="btn-chip" data-copy-text="{safe_keywords_joined}">คัดลอกคีย์เวิร์ด</button>' if article.keywords else ''}
             </div>
           </div>
+          {banner_preview}
           {f'<p class="banner-box__quote">“{safe_cover}”</p>' if article.cover_text else ''}
           {f'<div class="kw-list" aria-label="คีย์เวิร์ดค้นหารูปประกอบ">{keyword_chips}</div>' if article.keywords else ''}
         </section>"""
@@ -861,6 +883,34 @@ def build_html(articles: list[Article]) -> str:
       line-height: 1.5;
     }}
 
+    .banner-preview {{
+      margin: 0.25rem 0 0.15rem;
+      border-radius: 0.75rem;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: #0b1120;
+    }}
+
+    .banner-preview img {{
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 1200 / 630;
+      object-fit: cover;
+    }}
+
+    .btn-chip--download {{
+      text-decoration: none;
+      background: var(--brand);
+      color: var(--brand-contrast);
+      border-color: var(--brand);
+      font-weight: 600;
+    }}
+
+    .btn-chip--download:hover {{
+      opacity: 0.9;
+    }}
+
     .kw-list {{
       display: flex;
       flex-wrap: wrap;
@@ -1221,9 +1271,45 @@ def build_html(articles: list[Article]) -> str:
 """
 
 
+def generate_article_banners(articles: list[Article], rebuild: bool = False) -> None:
+    """Generate 1200x630 PNG cover banners for articles and prune orphan files."""
+    BANNERS_DIR.mkdir(parents=True, exist_ok=True)
+    browser_bin = find_browser_binary()
+    expected_files: set[str] = set()
+
+    for article in articles:
+        filename = f"{article.article_id}.png"
+        expected_files.add(filename)
+        out_path = BANNERS_DIR / filename
+
+        if rebuild or not out_path.exists():
+            thai_date = format_thai_date(article.date_str)
+            ok = render_banner_png(article, thai_date, out_path, browser_bin=browser_bin)
+            if ok:
+                print(f"Generated banner: site/banners/{filename}")
+
+        if out_path.exists():
+            article.banner_rel_path = f"banners/{filename}"
+
+    # Clean up banner PNGs for drafts that no longer exist
+    for existing in BANNERS_DIR.glob("*.png"):
+        if existing.name not in expected_files:
+            existing.unlink(missing_ok=True)
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Build static web portal and banner PNGs.")
+    parser.add_argument(
+        "--rebuild-banners",
+        action="store_true",
+        help="Force regeneration of all banner PNG files.",
+    )
+    args = parser.parse_args()
+
     articles = load_all_articles()
     SITE_DIR.mkdir(parents=True, exist_ok=True)
+    generate_article_banners(articles, rebuild=args.rebuild_banners)
+
     index_path = SITE_DIR / "index.html"
     index_path.write_text(build_html(articles), encoding="utf-8")
     print(f"Built {index_path.relative_to(BASE_DIR)} with {len(articles)} article(s).")
