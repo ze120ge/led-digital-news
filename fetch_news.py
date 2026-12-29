@@ -48,9 +48,16 @@ BANGKOK_TZ = timezone(timedelta(hours=7))
 DEFAULT_LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "auto").strip().lower()
 DEFAULT_GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
 DEFAULT_OPENROUTER_MODEL = os.environ.get(
-    "OPENROUTER_MODEL", "google/gemma-4-31b-it:free"
+    "OPENROUTER_MODEL", "z-ai/glm-5.3:free"
 )
-OPENROUTER_FALLBACK_MODEL = "openrouter/free"
+OPENROUTER_FALLBACK_MODELS: tuple[str, ...] = (
+    "z-ai/glm-5.3:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "google/gemma-4-31b-it:free",
+    "google/gemma-4-26b-a4b-it:free",
+    "openrouter/free",
+)
 OPENROUTER_ENDPOINT = os.environ.get(
     "OPENROUTER_ENDPOINT",
     "https://openrouter.ai/api/v1/chat/completions",
@@ -518,7 +525,8 @@ class LLMClient:
             "model": model_override or self.openrouter_model,
             "messages": messages,
             "temperature": temperature,
-            "max_tokens": 2400,
+            "max_tokens": 4096,
+            "reasoning": {"enabled": False},
         }
         resp = requests.post(
             OPENROUTER_ENDPOINT,
@@ -533,10 +541,14 @@ class LLMClient:
         choices = data.get("choices") or []
         if not choices:
             raise RuntimeError(f"OpenRouter returned no choices: {str(data)[:300]}")
-        content = (choices[0].get("message") or {}).get("content") or ""
-        if not content.strip():
-            raise RuntimeError("OpenRouter returned empty content.")
-        return content.strip()
+        message = choices[0].get("message") or {}
+        content = (message.get("content") or "").strip()
+        if not content:
+            raise RuntimeError(
+                f"OpenRouter returned empty content (finish_reason={choices[0].get('finish_reason')})."
+            )
+        logger.info("OpenRouter succeeded with model=%s", data.get("model", payload["model"]))
+        return content
 
     def _call_gemini(
         self,
@@ -571,27 +583,41 @@ class LLMClient:
         temperature: float = 0.3,
     ) -> str:
         last_error: Exception | None = None
+
+        if self.primary == "openrouter":
+            models_to_try: list[str] = [self.openrouter_model]
+            for m in OPENROUTER_FALLBACK_MODELS:
+                if m not in models_to_try:
+                    models_to_try.append(m)
+
+            for idx, model_id in enumerate(models_to_try, start=1):
+                try:
+                    return self._call_openrouter(
+                        prompt, system_instruction, temperature, model_override=model_id
+                    )
+                except Exception as exc:
+                    last_error = exc
+                    logger.warning(
+                        "OpenRouter model '%s' (%d/%d) failed: %s",
+                        model_id,
+                        idx,
+                        len(models_to_try),
+                        exc,
+                    )
+                    if idx < len(models_to_try):
+                        time.sleep(3)
+            raise RuntimeError(
+                f"Failed to generate content across all OpenRouter free models: {last_error}"
+            )
+
         for attempt in range(1, 4):
             try:
-                if self.primary == "openrouter":
-                    # On the 3rd attempt, fall back to openrouter/free auto-router
-                    model_override = (
-                        OPENROUTER_FALLBACK_MODEL
-                        if attempt == 3 and self.openrouter_model != OPENROUTER_FALLBACK_MODEL
-                        else None
-                    )
-                    if model_override:
-                        logger.info("Retrying with OpenRouter fallback model: %s", model_override)
-                    return self._call_openrouter(
-                        prompt, system_instruction, temperature, model_override=model_override
-                    )
                 return self._call_gemini(prompt, system_instruction, temperature)
             except Exception as exc:
                 last_error = exc
                 wait_seconds = attempt * 6
                 logger.warning(
-                    "LLM (%s) attempt %d/3 failed (%s). Retrying in %ds...",
-                    self.primary,
+                    "LLM (gemini) attempt %d/3 failed (%s). Retrying in %ds...",
                     attempt,
                     exc,
                     wait_seconds,
@@ -599,7 +625,7 @@ class LLMClient:
                 time.sleep(wait_seconds)
 
         # Optional cross-provider fallback if both keys are configured
-        if self.primary == "gemini" and self.openrouter_api_key:
+        if self.openrouter_api_key:
             logger.warning("Falling back to OpenRouter after Gemini failure.")
             return self._call_openrouter(prompt, system_instruction, temperature)
 
