@@ -1,0 +1,57 @@
+name: Biweekly Digital Knowledge Digest
+
+on:
+  schedule:
+    # ทุกวันพุธและวันศุกร์ เวลา 08:30 น. (UTC+7) = 01:30 UTC
+    - cron: '30 1 * * 3,5'
+  workflow_dispatch:
+    inputs:
+      max_articles:
+        description: 'จำนวนข่าวที่ต้องการสรุป (1-2 เรื่อง)'
+        required: false
+        default: '2'
+        type: choice
+        options:
+          - '1'
+          - '2'
+
+permissions:
+  contents: write
+
+jobs:
+  fetch-and-summarize:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Fetch news and generate Thai digital knowledge draft
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MAX_ARTICLES: ${{ inputs.max_articles || '2' }}
+        run: python fetch_news.py
+
+      - name: Commit and push generated draft and history
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add drafts/ history.json
+          if git diff --staged --quiet; then
+            echo "No new draft or history changes to commit."
+            exit 0
+          fi
+          TODAY=$(TZ="Asia/Bangkok" date +%Y-%m-%d)
+          git commit -m "docs(drafts): add digital knowledge articles for ${TODAY}"
+          git push
