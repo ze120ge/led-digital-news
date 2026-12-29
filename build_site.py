@@ -286,26 +286,37 @@ def format_thai_date(date_str: str) -> str:
         return date_str
 
 
+def build_wordpress_html(article: Article) -> str:
+    """Build clean semantic HTML ready to paste directly into WordPress Gutenberg."""
+    parts: list[str] = []
+    if article.excerpt:
+        parts.append(f"<p>{html.escape(article.excerpt)}</p>")
+    body_html = render_body_html(article.body_markdown)
+    # Promote <h4> to <h2> so WordPress Gutenberg uses H2 section headings like sub.led.go.th/it/
+    body_html = body_html.replace("<h4>", "<h2>").replace("</h4>", "</h2>")
+    parts.append(body_html)
+    if article.source_url and article.source_url.startswith(("http://", "https://")):
+        safe_url = html.escape(article.source_url, quote=True)
+        safe_label = html.escape(article.source_url)
+        parts.append(
+            f'<p>ที่มา: <a href="{safe_url}" target="_blank" rel="noopener noreferrer">{safe_label}</a></p>'
+        )
+    return "\n".join(parts)
+
+
 def build_plain_copy_text(article: Article) -> str:
-    """Build clean plain-text copy ready to paste into Word, LINE, or CMS."""
-    lines = [article.title, ""]
+    """Build clean plain-text copy matching sub.led.go.th/it/ house style."""
+    lines: list[str] = []
     if article.excerpt:
         lines.extend([article.excerpt, ""])
-    if article.cover_text:
-        lines.append(f"ข้อความภาพหน้าปก: {article.cover_text}")
-    if article.keywords:
-        lines.append(f"คีย์เวิร์ดค้นหารูป: {', '.join(article.keywords)}")
-    if article.cover_text or article.keywords:
-        lines.append("")
 
-    # Strip markdown heading markers & bold markers for clean plain-text paste
     body_clean = re.sub(r"^#{3,5}\s+", "", article.body_markdown, flags=re.MULTILINE)
     body_clean = re.sub(r"\*\*([^*]+)\*\*", r"\1", body_clean)
     body_clean = re.sub(r"`([^`]+)`", r"\1", body_clean)
     lines.append(body_clean.strip())
 
     if article.source_url:
-        lines.extend(["", f"แหล่งที่มา: {article.source_title or article.source_name}", article.source_url])
+        lines.extend(["", f"ที่มา: {article.source_url}"])
     return "\n".join(lines).strip()
 
 
@@ -398,8 +409,9 @@ def render_article_card(article: Article, is_open: bool) -> str:
 
         <footer class="card__footer">
           <div class="footer-actions">
-            <button type="button" class="btn-primary" data-copy-article="{html.escape(article.article_id)}" data-copy-mode="plain">คัดลอกบทความพร้อมใช้งาน</button>
-            <button type="button" class="btn-secondary" data-copy-article="{html.escape(article.article_id)}" data-copy-mode="markdown">คัดลอก Markdown</button>
+            <button type="button" class="btn-primary" data-copy-article="{html.escape(article.article_id)}" data-copy-mode="wordpress">คัดลอกเนื้อหาวาง WordPress</button>
+            <button type="button" class="btn-secondary" data-copy-text="{safe_title}">คัดลอกหัวข้อ</button>
+            <button type="button" class="btn-secondary" data-copy-article="{html.escape(article.article_id)}" data-copy-mode="markdown">Markdown</button>
           </div>
           {source_btn}
         </footer>
@@ -439,6 +451,7 @@ def build_html(articles: list[Article]) -> str:
 
     copy_payload = {
         a.article_id: {
+            "wordpress_html": build_wordpress_html(a),
             "plain": build_plain_copy_text(a),
             "markdown": a.raw_markdown,
         }
@@ -1144,7 +1157,7 @@ def build_html(articles: list[Article]) -> str:
     <section class="feed" aria-label="รายการบทความ">
       <div class="feed-status">
         <span id="resultCount">แสดงทั้งหมด {len(articles)} บทความ</span>
-        <span>คัดลอกเนื้อหาหรือข้อความภาพหน้าปกได้ทันทีในคลิกเดียว</span>
+        <span>พร้อมวางลง <strong>sub.led.go.th/it/</strong> (ใส่รูปปกทั้ง Featured Image และบนสุดของเนื้อหา)</span>
       </div>
       <div id="articlesContainer">
         {cards_html}
@@ -1224,6 +1237,23 @@ def build_html(articles: list[Article]) -> str:
 
       searchInput.addEventListener("input", applyFilters);
 
+      async function copyRichHtml(htmlContent, plainFallback, label) {{
+        try {{
+          if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {{
+            const item = new ClipboardItem({{
+              "text/html": new Blob([htmlContent], {{ type: "text/html" }}),
+              "text/plain": new Blob([plainFallback], {{ type: "text/plain" }}),
+            }});
+            await navigator.clipboard.write([item]);
+            showToast(label || "คัดลอกวาง WordPress แล้ว");
+            return;
+          }}
+        }} catch {{
+          // Fall back to plain text below
+        }}
+        await copyText(plainFallback, label || "คัดลอกข้อความแล้ว");
+      }}
+
       document.addEventListener("click", (e) => {{
         const chipBtn = e.target.closest("[data-copy-text]");
         if (chipBtn) {{
@@ -1233,12 +1263,19 @@ def build_html(articles: list[Article]) -> str:
         const artBtn = e.target.closest("[data-copy-article]");
         if (artBtn) {{
           const id = artBtn.dataset.copyArticle;
-          const mode = artBtn.dataset.copyMode || "plain";
+          const mode = artBtn.dataset.copyMode || "wordpress";
           const entry = copyMap[id];
-          if (entry && entry[mode]) {{
+          if (!entry) return;
+          if (mode === "wordpress" && entry.wordpress_html) {{
+            copyRichHtml(
+              entry.wordpress_html,
+              entry.plain || "",
+              "คัดลอกเนื้อหาแบบ WordPress แล้ว — กด Ctrl+V วางได้เลย"
+            );
+          }} else if (entry[mode]) {{
             copyText(
               entry[mode],
-              mode === "markdown" ? "คัดลอก Markdown แล้ว" : "คัดลอกบทความพร้อมใช้งานแล้ว"
+              mode === "markdown" ? "คัดลอก Markdown แล้ว" : "คัดลอกบทความแล้ว"
             );
           }}
         }}

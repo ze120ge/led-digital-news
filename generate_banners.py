@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Generate magazine-grade 1200x630 Thai cover Banner PNGs for each article.
+"""Generate magazine-grade 1200x630 Thai cover Banner PNGs tailored for sub.led.go.th/it/.
 
-Combines curated studio 3D editorial cover artworks (assets/covers/*.jpg) with
-crisp Prompt + Noto Sans Thai typography rendered via headless Chromium/Chrome/Edge.
+Features:
+- 1200x630 (1.90:1) full-bleed 3D studio artwork for article detail pages.
+- Centered 14:9 (280x180) horizontal safe zone (124px left/right margins) so no text
+  is clipped when WordPress / WP Show Posts hard-crops thumbnails on the homepage grid.
+- Uses Kanit + Noto Sans Thai typography matching sub.led.go.th/it/.
 """
 
 from __future__ import annotations
@@ -33,14 +36,14 @@ THEMES: dict[str, dict[str, Any]] = {
         "fallback_bg": "linear-gradient(135deg, #070b18 0%, #1d1538 55%, #450a18 100%)",
         "scrim": (
             "linear-gradient(96deg, rgba(6, 9, 20, 0.94) 0%, "
-            "rgba(9, 13, 28, 0.85) 45%, rgba(12, 16, 34, 0.42) 66%, "
+            "rgba(9, 13, 28, 0.86) 50%, rgba(12, 16, 34, 0.40) 70%, "
             "rgba(12, 16, 34, 0.08) 100%)"
         ),
         "accent": "#fb7185",
-        "accent_strong": "#f43f5e",
+        "accent_strong": "#e11d48",
         "accent_glow": "rgba(244, 63, 94, 0.45)",
-        "badge_bg": "rgba(244, 63, 94, 0.22)",
-        "badge_border": "rgba(251, 113, 133, 0.65)",
+        "badge_bg": "rgba(225, 29, 72, 0.28)",
+        "badge_border": "rgba(251, 113, 133, 0.72)",
         "covers": ("security-1.jpg", "security-2.jpg"),
     },
     "ai": {
@@ -49,14 +52,14 @@ THEMES: dict[str, dict[str, Any]] = {
         "fallback_bg": "linear-gradient(135deg, #060b1d 0%, #17194a 52%, #0a3c63 100%)",
         "scrim": (
             "linear-gradient(96deg, rgba(5, 9, 24, 0.94) 0%, "
-            "rgba(8, 13, 34, 0.84) 45%, rgba(10, 18, 44, 0.40) 66%, "
+            "rgba(8, 13, 34, 0.85) 50%, rgba(10, 18, 44, 0.38) 70%, "
             "rgba(10, 18, 44, 0.06) 100%)"
         ),
         "accent": "#38bdf8",
-        "accent_strong": "#0ea5e9",
+        "accent_strong": "#0284c7",
         "accent_glow": "rgba(56, 189, 248, 0.45)",
-        "badge_bg": "rgba(14, 165, 233, 0.22)",
-        "badge_border": "rgba(125, 211, 252, 0.65)",
+        "badge_bg": "rgba(2, 132, 199, 0.28)",
+        "badge_border": "rgba(125, 211, 252, 0.72)",
         "covers": ("ai-1.jpg", "ai-2.jpg"),
     },
     "productivity": {
@@ -65,14 +68,14 @@ THEMES: dict[str, dict[str, Any]] = {
         "fallback_bg": "linear-gradient(135deg, #051324 0%, #0d2f54 52%, #0f4c4c 100%)",
         "scrim": (
             "linear-gradient(96deg, rgba(4, 13, 26, 0.94) 0%, "
-            "rgba(6, 20, 38, 0.84) 45%, rgba(8, 26, 46, 0.40) 66%, "
+            "rgba(6, 20, 38, 0.85) 50%, rgba(8, 26, 46, 0.38) 70%, "
             "rgba(8, 26, 46, 0.06) 100%)"
         ),
         "accent": "#2dd4bf",
-        "accent_strong": "#14b8a6",
+        "accent_strong": "#0d9488",
         "accent_glow": "rgba(45, 212, 191, 0.45)",
-        "badge_bg": "rgba(20, 184, 166, 0.22)",
-        "badge_border": "rgba(94, 234, 212, 0.65)",
+        "badge_bg": "rgba(13, 148, 136, 0.28)",
+        "badge_border": "rgba(94, 234, 212, 0.72)",
         "covers": ("productivity-1.jpg", "productivity-2.jpg"),
     },
 }
@@ -150,7 +153,7 @@ def find_browser_binary() -> str | None:
 
 
 def build_banner_html(article: Any, thai_date: str) -> str:
-    """Build a self-contained 1200x630 editorial magazine cover HTML document."""
+    """Build a 1200x630 editorial banner with centered 14:9 homepage crop safe zone."""
     theme_key = detect_theme_key(article)
     theme = THEMES[theme_key]
     cover_uri = pick_cover_data_uri(theme_key, article.article_id)
@@ -158,22 +161,19 @@ def build_banner_html(article: Any, thai_date: str) -> str:
     headline = (article.cover_text or article.title).strip()
     hl_len = len(headline)
     if hl_len <= 44:
-        hl_size = "52px"
+        hl_size = "54px"
     elif hl_len <= 72:
-        hl_size = "44px"
+        hl_size = "46px"
     elif hl_len <= 105:
-        hl_size = "37px"
+        hl_size = "39px"
     else:
-        hl_size = "33px"
+        hl_size = "34px"
 
     sub_source = article.source_name or "คลังความรู้ทาง DIGITAL"
     kw_chips = "".join(
-        f'<span class="chip">#{html.escape(k)}</span>' for k in article.keywords[:3]
+        f'<span class="chip">#{html.escape(k)}</span>' for k in article.keywords[:2]
     )
-
-    bg_img_html = (
-        f'<img class="bg-art" src="{cover_uri}" alt="">' if cover_uri else ""
-    )
+    bg_img_html = f'<img class="bg-art" src="{cover_uri}" alt="">' if cover_uri else ""
 
     return f"""<!DOCTYPE html>
 <html lang="th">
@@ -181,14 +181,14 @@ def build_banner_html(article: Any, thai_date: str) -> str:
   <meta charset="utf-8">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&family=Prompt:wght@600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@500;600;700&family=Noto+Sans+Thai:wght@500;600;700&display=swap" rel="stylesheet">
   <style>
     * {{ box-sizing: border-box; margin: 0; padding: 0; }}
     html, body {{
       width: {BANNER_WIDTH}px;
       height: {BANNER_HEIGHT}px;
       overflow: hidden;
-      font-family: "Noto Sans Thai", "Leelawadee UI", "Tahoma", sans-serif;
+      font-family: "Kanit", "Noto Sans Thai", "Leelawadee UI", sans-serif;
     }}
     .canvas {{
       position: relative;
@@ -196,7 +196,8 @@ def build_banner_html(article: Any, thai_date: str) -> str:
       height: 100%;
       background: {theme["fallback_bg"]};
       color: #ffffff;
-      padding: 48px 58px 42px;
+      /* 126px left/right padding keeps ALL text & badges inside WP Show Posts' 280x180 (14:9) crop */
+      padding: 46px 126px 42px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
@@ -221,16 +222,8 @@ def build_banner_html(article: Any, thai_date: str) -> str:
       position: absolute;
       inset: 0;
       background:
-        linear-gradient(180deg, rgba(4, 7, 16, 0.35) 0%, transparent 26%, transparent 72%, rgba(4, 7, 16, 0.72) 100%);
+        linear-gradient(180deg, rgba(4, 7, 16, 0.36) 0%, transparent 25%, transparent 72%, rgba(4, 7, 16, 0.72) 100%);
       z-index: 1;
-    }}
-    .frame-border {{
-      position: absolute;
-      inset: 14px;
-      border-radius: 18px;
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      pointer-events: none;
-      z-index: 3;
     }}
     .top-bar {{
       position: relative;
@@ -238,59 +231,51 @@ def build_banner_html(article: Any, thai_date: str) -> str:
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 16px;
     }}
     .masthead {{
       display: inline-flex;
       align-items: center;
-      gap: 14px;
+      gap: 12px;
     }}
-    .masthead-mark {{
-      width: 42px;
-      height: 42px;
-      border-radius: 12px;
-      background: linear-gradient(135deg, {theme["accent_strong"]}, {theme["accent"]});
-      box-shadow: 0 0 24px {theme["accent_glow"]};
-      display: grid;
-      place-items: center;
-      font-family: "Prompt", sans-serif;
-      font-size: 16px;
-      font-weight: 800;
-      color: #060b18;
-      letter-spacing: -0.02em;
+    .masthead-bar {{
+      width: 6px;
+      height: 36px;
+      border-radius: 999px;
+      background: linear-gradient(180deg, #e70e77 0%, {theme["accent"]} 100%);
+      box-shadow: 0 0 18px {theme["accent_glow"]};
     }}
     .masthead-text {{
       display: flex;
       flex-direction: column;
-      gap: 1px;
+      gap: 0px;
     }}
     .masthead-title {{
-      font-family: "Prompt", "Noto Sans Thai", sans-serif;
-      font-size: 20px;
-      font-weight: 700;
-      letter-spacing: 0.01em;
-      color: #f8fafc;
+      font-size: 22px;
+      font-weight: 600;
+      color: #ffffff;
       line-height: 1.2;
     }}
     .masthead-sub {{
+      font-family: "Noto Sans Thai", sans-serif;
       font-size: 11px;
       font-weight: 700;
-      letter-spacing: 0.18em;
+      letter-spacing: 0.16em;
       color: {theme["accent"]};
     }}
     .cat-pill {{
       display: inline-flex;
       align-items: center;
       gap: 9px;
-      padding: 9px 20px;
+      padding: 8px 20px;
       border-radius: 999px;
       background: {theme["badge_bg"]};
       border: 1.5px solid {theme["badge_border"]};
       backdrop-filter: blur(12px);
       color: #ffffff;
-      font-family: "Prompt", "Noto Sans Thai", sans-serif;
-      font-size: 17px;
+      font-size: 18px;
       font-weight: 600;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.30);
     }}
     .cat-dot {{
       width: 9px;
@@ -302,11 +287,11 @@ def build_banner_html(article: Any, thai_date: str) -> str:
     .content-zone {{
       position: relative;
       z-index: 4;
-      max-width: 710px;
+      max-width: 640px;
       display: flex;
       flex-direction: column;
-      gap: 18px;
-      margin: 6px 0;
+      gap: 16px;
+      margin: 4px 0;
     }}
     .accent-bar {{
       display: flex;
@@ -314,25 +299,26 @@ def build_banner_html(article: Any, thai_date: str) -> str:
       gap: 12px;
     }}
     .accent-line {{
-      width: 56px;
+      width: 54px;
       height: 5px;
       border-radius: 999px;
-      background: linear-gradient(90deg, {theme["accent_strong"]}, {theme["accent"]});
+      background: linear-gradient(90deg, #e70e77, {theme["accent"]});
       box-shadow: 0 0 16px {theme["accent_glow"]};
     }}
     .eyebrow {{
+      font-family: "Noto Sans Thai", sans-serif;
       font-size: 13px;
       font-weight: 700;
       letter-spacing: 0.16em;
-      color: rgba(226, 232, 240, 0.85);
+      color: rgba(226, 232, 240, 0.88);
     }}
     .headline {{
-      font-family: "Prompt", "Noto Sans Thai", sans-serif;
+      font-family: "Kanit", "Noto Sans Thai", sans-serif;
       font-size: {hl_size};
       font-weight: 700;
-      line-height: 1.32;
+      line-height: 1.26;
       color: #ffffff;
-      text-shadow: 0 4px 28px rgba(0, 0, 0, 0.55);
+      text-shadow: 0 4px 28px rgba(0, 0, 0, 0.62);
       word-break: normal;
       overflow-wrap: break-word;
       text-wrap: balance;
@@ -343,11 +329,11 @@ def build_banner_html(article: Any, thai_date: str) -> str:
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 18px;
-      padding: 14px 20px;
+      gap: 16px;
+      padding: 13px 20px;
       border-radius: 14px;
-      background: rgba(8, 13, 28, 0.56);
-      border: 1px solid rgba(255, 255, 255, 0.13);
+      background: rgba(8, 13, 28, 0.60);
+      border: 1px solid rgba(255, 255, 255, 0.14);
       backdrop-filter: blur(12px);
     }}
     .chips {{
@@ -357,6 +343,7 @@ def build_banner_html(article: Any, thai_date: str) -> str:
       overflow: hidden;
     }}
     .chip {{
+      font-family: "Noto Sans Thai", sans-serif;
       font-size: 15px;
       font-weight: 600;
       color: rgba(241, 245, 249, 0.94);
@@ -367,9 +354,10 @@ def build_banner_html(article: Any, thai_date: str) -> str:
       white-space: nowrap;
     }}
     .meta {{
+      font-family: "Noto Sans Thai", sans-serif;
       font-size: 16px;
       font-weight: 600;
-      color: rgba(226, 232, 240, 0.92);
+      color: rgba(226, 232, 240, 0.94);
       white-space: nowrap;
       display: inline-flex;
       align-items: center;
@@ -380,12 +368,11 @@ def build_banner_html(article: Any, thai_date: str) -> str:
     }}
     .bottom-glow {{
       position: absolute;
-      left: 14px;
-      right: 14px;
-      bottom: 14px;
-      height: 5px;
-      border-radius: 0 0 18px 18px;
-      background: linear-gradient(90deg, {theme["accent_strong"]}, {theme["accent"]}, transparent 80%);
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 6px;
+      background: linear-gradient(90deg, #c8367d 0%, {theme["accent_strong"]} 45%, {theme["accent"]} 100%);
       z-index: 5;
     }}
   </style>
@@ -395,11 +382,10 @@ def build_banner_html(article: Any, thai_date: str) -> str:
     {bg_img_html}
     <div class="scrim"></div>
     <div class="vignette"></div>
-    <div class="frame-border"></div>
 
     <div class="top-bar">
       <div class="masthead">
-        <div class="masthead-mark">DK</div>
+        <div class="masthead-bar"></div>
         <div class="masthead-text">
           <div class="masthead-title">คลังความรู้ทาง DIGITAL</div>
           <div class="masthead-sub">DIGITAL KNOWLEDGE DIGEST</div>
