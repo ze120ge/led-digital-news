@@ -2,8 +2,8 @@
 """Fetch latest digital/IT news from trusted RSS feeds and summarize into Thai drafts.
 
 Designed for the "คลังความรู้ทาง DIGITAL" category.
-Supports free GitHub Models (via GITHUB_TOKEN in GitHub Actions) as well as
-Google Gemini API (via GEMINI_API_KEY), and saves formatted Markdown articles
+Supports free OpenRouter models (via OPENROUTER_API_KEY, no credit card required)
+and Google Gemini API (via GEMINI_API_KEY), saving formatted Markdown articles
 to drafts/YYYY-MM-DD.md while tracking processed URLs in history.json.
 """
 
@@ -47,16 +47,19 @@ BANGKOK_TZ = timezone(timedelta(hours=7))
 
 DEFAULT_LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "auto").strip().lower()
 DEFAULT_GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
-DEFAULT_GITHUB_MODEL = os.environ.get("GITHUB_MODELS_MODEL", "openai/gpt-4o-mini")
-GITHUB_MODELS_ENDPOINT = os.environ.get(
-    "GITHUB_MODELS_ENDPOINT",
-    "https://models.github.ai/inference/chat/completions",
+DEFAULT_OPENROUTER_MODEL = os.environ.get(
+    "OPENROUTER_MODEL", "google/gemma-4-31b-it:free"
+)
+OPENROUTER_FALLBACK_MODEL = "openrouter/free"
+OPENROUTER_ENDPOINT = os.environ.get(
+    "OPENROUTER_ENDPOINT",
+    "https://openrouter.ai/api/v1/chat/completions",
 )
 DEFAULT_MAX_ARTICLES = int(os.environ.get("MAX_ARTICLES", "2"))
 HTTP_TIMEOUT = 20
 MAX_FEED_ITEMS_PER_SOURCE = 8
 MAX_CANDIDATES_FOR_SELECTION = 20
-MAX_SOURCE_TEXT_CHARS = 8000
+MAX_SOURCE_TEXT_CHARS = 10000
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -458,46 +461,47 @@ def _extract_json_block(text: str) -> Any:
 
 
 class LLMClient:
-    """Unified text generation client supporting GitHub Models (free) and Gemini API."""
+    """Unified text generation client supporting OpenRouter (free) and Gemini API."""
 
     def __init__(self, provider: str = DEFAULT_LLM_PROVIDER) -> None:
-        self.github_token = os.environ.get("GITHUB_TOKEN", "").strip()
+        self.openrouter_api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
         self.gemini_api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-        self.github_model = DEFAULT_GITHUB_MODEL
+        self.openrouter_model = DEFAULT_OPENROUTER_MODEL
         self.gemini_model = DEFAULT_GEMINI_MODEL
         self._gemini_client: Any = None
 
-        if provider == "github":
-            if not self.github_token:
-                raise RuntimeError("LLM_PROVIDER=github requires GITHUB_TOKEN.")
-            self.primary = "github"
+        if provider == "openrouter":
+            if not self.openrouter_api_key:
+                raise RuntimeError("LLM_PROVIDER=openrouter requires OPENROUTER_API_KEY.")
+            self.primary = "openrouter"
         elif provider == "gemini":
             if not self.gemini_api_key:
                 raise RuntimeError("LLM_PROVIDER=gemini requires GEMINI_API_KEY.")
             self.primary = "gemini"
         else:
-            # auto: prefer GitHub Models when GITHUB_TOKEN is available (free in Actions),
-            # otherwise use Gemini API when GEMINI_API_KEY is available.
-            if self.github_token:
-                self.primary = "github"
+            # auto: prefer OpenRouter free tier when OPENROUTER_API_KEY is set,
+            # otherwise fall back to Gemini API when GEMINI_API_KEY is set.
+            if self.openrouter_api_key:
+                self.primary = "openrouter"
             elif self.gemini_api_key:
                 self.primary = "gemini"
             else:
                 raise RuntimeError(
-                    "Neither GITHUB_TOKEN nor GEMINI_API_KEY is set in environment variables."
+                    "Neither OPENROUTER_API_KEY nor GEMINI_API_KEY is set in environment variables."
                 )
 
         logger.info(
             "Initialized LLMClient (primary=%s, model=%s)",
             self.primary,
-            self.github_model if self.primary == "github" else self.gemini_model,
+            self.openrouter_model if self.primary == "openrouter" else self.gemini_model,
         )
 
-    def _call_github_models(
+    def _call_openrouter(
         self,
         prompt: str,
         system_instruction: str = "",
         temperature: float = 0.3,
+        model_override: str | None = None,
     ) -> str:
         messages: list[dict[str, str]] = []
         if system_instruction:
@@ -505,33 +509,33 @@ class LLMClient:
         messages.append({"role": "user", "content": prompt})
 
         headers = {
-            "Accept": "application/vnd.github+json",
-            "Authorization": f"Bearer {self.github_token}",
+            "Authorization": f"Bearer {self.openrouter_api_key}",
             "Content-Type": "application/json",
-            "X-GitHub-Api-Version": "2022-11-28",
+            "HTTP-Referer": "https://github.com/ze120ge/led-digital-news",
+            "X-Title": "LED Digital Knowledge Digest",
         }
         payload = {
-            "model": self.github_model,
+            "model": model_override or self.openrouter_model,
             "messages": messages,
             "temperature": temperature,
-            "max_tokens": 2200,
+            "max_tokens": 2400,
         }
         resp = requests.post(
-            GITHUB_MODELS_ENDPOINT,
+            OPENROUTER_ENDPOINT,
             headers=headers,
             json=payload,
-            timeout=60,
+            timeout=90,
         )
         if not resp.ok:
-            raise RuntimeError(f"GitHub Models HTTP {resp.status_code}: {resp.text[:500]}")
+            raise RuntimeError(f"OpenRouter HTTP {resp.status_code}: {resp.text[:500]}")
 
         data = resp.json()
         choices = data.get("choices") or []
         if not choices:
-            raise RuntimeError("GitHub Models returned no choices.")
+            raise RuntimeError(f"OpenRouter returned no choices: {str(data)[:300]}")
         content = (choices[0].get("message") or {}).get("content") or ""
         if not content.strip():
-            raise RuntimeError("GitHub Models returned empty content.")
+            raise RuntimeError("OpenRouter returned empty content.")
         return content.strip()
 
     def _call_gemini(
@@ -569,12 +573,22 @@ class LLMClient:
         last_error: Exception | None = None
         for attempt in range(1, 4):
             try:
-                if self.primary == "github":
-                    return self._call_github_models(prompt, system_instruction, temperature)
+                if self.primary == "openrouter":
+                    # On the 3rd attempt, fall back to openrouter/free auto-router
+                    model_override = (
+                        OPENROUTER_FALLBACK_MODEL
+                        if attempt == 3 and self.openrouter_model != OPENROUTER_FALLBACK_MODEL
+                        else None
+                    )
+                    if model_override:
+                        logger.info("Retrying with OpenRouter fallback model: %s", model_override)
+                    return self._call_openrouter(
+                        prompt, system_instruction, temperature, model_override=model_override
+                    )
                 return self._call_gemini(prompt, system_instruction, temperature)
             except Exception as exc:
                 last_error = exc
-                wait_seconds = attempt * 5
+                wait_seconds = attempt * 6
                 logger.warning(
                     "LLM (%s) attempt %d/3 failed (%s). Retrying in %ds...",
                     self.primary,
@@ -584,10 +598,10 @@ class LLMClient:
                 )
                 time.sleep(wait_seconds)
 
-        # Optional automatic fallback if both credentials are available
-        if self.primary == "gemini" and self.github_token:
-            logger.warning("Falling back to GitHub Models after Gemini failure.")
-            return self._call_github_models(prompt, system_instruction, temperature)
+        # Optional cross-provider fallback if both keys are configured
+        if self.primary == "gemini" and self.openrouter_api_key:
+            logger.warning("Falling back to OpenRouter after Gemini failure.")
+            return self._call_openrouter(prompt, system_instruction, temperature)
 
         raise RuntimeError(f"Failed to generate content after 3 attempts: {last_error}")
 

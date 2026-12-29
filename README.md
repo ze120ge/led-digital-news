@@ -4,8 +4,8 @@
 
 ## โมเดล AI ที่รองรับ
 
-- **GitHub Models (ค่าเริ่มต้น — ฟรี 100%)**: ใช้ `${{ secrets.GITHUB_TOKEN }}` ที่มีใน GitHub Actions อยู่แล้ว (สิทธิ์ `models: read`) ร่วมกับโมเดล `openai/gpt-4o-mini` โดยไม่ต้องผูกบัตรเครดิตหรือตั้งค่าคีย์เพิ่ม
-- **Gemini API (ทางเลือก)**: หากต้องการสลับไปใช้ Gemini API ให้ตั้งค่า `LLM_PROVIDER: gemini` และใส่ `GEMINI_API_KEY` ใน GitHub Secrets
+- **OpenRouter Free Tier (แนะนำ — ฟรี 100% ไม่ต้องผูกบัตรเครดิต)**: ใส่ Secret ชื่อ `OPENROUTER_API_KEY` (สมัครฟรีด้วย Google/GitHub ที่ https://openrouter.ai/settings/keys) ระบบจะใช้ **`google/gemma-4-31b-it:free`** และสลับไป `openrouter/free` อัตโนมัติหากโควตารอบนั้นเต็ม
+- **Gemini API (ทางเลือก)**: หากมี `GEMINI_API_KEY` ที่ใช้งานได้ (และไม่ได้ตั้ง `OPENROUTER_API_KEY` หรือกำหนด `LLM_PROVIDER=gemini`) ระบบจะใช้ `gemini-2.5-flash`
 
 ## โครงสร้างโปรเจกต์
 
