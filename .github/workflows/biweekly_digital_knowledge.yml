@@ -15,12 +15,11 @@ on:
           - '1'
           - '2'
 
-permissions:
-  contents: write
-
 jobs:
   fetch-and-summarize:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -61,3 +60,32 @@ jobs:
           TODAY=$(TZ="Asia/Bangkok" date +%Y-%m-%d)
           git commit -m "docs(drafts): add digital knowledge articles for ${TODAY}"
           git push
+
+  deploy-pages:
+    needs: fetch-and-summarize
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Checkout latest main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload site artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
