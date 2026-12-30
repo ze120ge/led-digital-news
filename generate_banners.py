@@ -15,6 +15,7 @@ import hashlib
 import html
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -81,6 +82,12 @@ THEMES: dict[str, dict[str, Any]] = {
 }
 
 
+def _matches_any(text: str, thai_terms: tuple[str, ...], en_word_terms: tuple[str, ...]) -> bool:
+    if any(t in text for t in thai_terms):
+        return True
+    return any(re.search(rf"\b{re.escape(w)}\b", text) for w in en_word_terms)
+
+
 def detect_theme_key(article: Any) -> str:
     """Choose visual banner theme based on article title, keywords, and source."""
     text = (
@@ -88,19 +95,17 @@ def detect_theme_key(article: Any) -> str:
         f"{' '.join(article.keywords)} {article.source_name}"
     ).lower()
 
-    security_terms = (
-        "มัลแวร์", "ฟิชชิง", "ช่องโหว่", "แฮก", "โทรจัน", "มิจฉาชีพ", "ภัยไซเบอร์",
+    security_th = ("มัลแวร์", "ฟิชชิง", "ช่องโหว่", "แฮก", "โทรจัน", "มิจฉาชีพ", "ภัยไซเบอร์")
+    security_en = (
         "malware", "phishing", "ransomware", "trojan", "rat", "zero-day",
         "vulnerability", "attack", "scam", "exploit", "hacker news", "bleepingcomputer",
     )
-    ai_terms = (
-        "gemini", "chatgpt", "copilot", "openai", "claude", "ai ", " ai",
-        "เอเจนต์", "ปัญญาประดิษฐ์", "skills", "llm",
-    )
+    ai_th = ("เอเจนต์", "ปัญญาประดิษฐ์")
+    ai_en = ("gemini", "chatgpt", "copilot", "openai", "claude", "ai", "llm")
 
-    if any(t in text for t in security_terms):
+    if _matches_any(text, security_th, security_en):
         return "security"
-    if any(t in text for t in ai_terms):
+    if _matches_any(text, ai_th, ai_en):
         return "ai"
     return "productivity"
 
