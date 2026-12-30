@@ -2,8 +2,8 @@ name: Biweekly Digital Knowledge Digest
 
 on:
   schedule:
-    # ทุกวันพุธและวันศุกร์ เวลา 08:30 น. (UTC+7) = 01:30 UTC
-    - cron: '30 1 * * 3,5'
+    # ทุกวันพุธและวันศุกร์ เวลา 08:17 น. (UTC+7) = 01:17 UTC (เลี่ยงคิว :00/:30 ของ GitHub เพื่อให้พร้อมก่อน 08:30 น.)
+    - cron: '17 1 * * 3,5'
   workflow_dispatch:
     inputs:
       max_articles:
